@@ -1,0 +1,370 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cosmic Thank You</title>
+  <style>
+    /* 
+      Basic reset and full-bleed canvas styles.
+      This section replaces TailwindCSS for a dependency-free setup.
+    */
+    html, body {
+      height: 100%;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden; /* Prevents scrollbars */
+      background-color: #000000;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      position: relative;
+      cursor: crosshair;
+    }
+
+    #galaxyCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1; /* Behind the text */
+    }
+
+    .text-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none; /* Allows clicks to pass through to the canvas */
+      z-index: 2; /* In front of the canvas */
+    }
+
+    .message-box {
+      text-align: center;
+      color: white;
+      padding: 1rem;
+    }
+
+    .message-box h1 {
+      font-size: 2.25rem; /* text-4xl */
+      font-weight: 200;   /* font-thin */
+      letter-spacing: 0.1em; /* tracking-widest */
+      text-shadow: 0 0 10px rgba(255, 255, 255, 0.5), 0 0 20px rgba(255, 255, 255, 0.3);
+      animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    .message-box p {
+      font-size: 1.125rem; /* text-lg */
+      color: #d1d5db; /* text-gray-300 */
+      letter-spacing: 0.05em; /* tracking-wider */
+      margin-top: 0.5rem;
+    }
+
+    /* Responsive font sizes */
+    @media (min-width: 768px) {
+      .message-box h1 {
+        font-size: 3.75rem; /* md:text-6xl */
+      }
+      .message-box p {
+        font-size: 1.25rem; /* md:text-xl */
+      }
+    }
+
+    /* Pulsing animation for the main title */
+    @keyframes pulse {
+      0%, 100% {
+        opacity: 1;
+      }
+      50% {
+        opacity: 0.8;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Canvas for the galaxy animation -->
+  <canvas id="galaxyCanvas"></canvas>
+  
+  <!-- Centered "Thank You" message overlay -->
+  <div class="text-overlay">
+    <div class="message-box">
+      <h1>Thank you</h1>
+      <p>for your time</p>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const canvas = document.getElementById('galaxyCanvas');
+      if (!canvas) {
+        console.error('Canvas element not found!');
+        return;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        console.error('2D context not available!');
+        return;
+      }
+
+      // --- Simulation Constants ---
+      const STAR_COUNT = 2000;
+      const STAR_COLORS = ['#FFFFFF', '#B3B8D1', '#95ACF2'];
+      const STAR_FIELD_RADIUS = 1200; // How far out stars are initially placed
+      const Z_DEPTH = 1000;
+      const MAX_BH_STRENGTH = 2000; // Gravity strength of the black hole
+
+      // --- State Variables ---
+      let width = 0;
+      let height = 0;
+      let centerX = 0;
+      let centerY = 0;
+      let stars = [];
+      let blackHole = null;
+      let isHolding = false;
+      let mouse = { x: 0, y: 0 };
+      let animationFrameId = null;
+
+      /**
+       * Sets up the canvas dimensions and scaling for high-DPI displays.
+       */
+      const setupCanvas = () => {
+        const dpr = window.devicePixelRatio || 1;
+        width = window.innerWidth;
+        height = window.innerHeight;
+
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+
+        ctx.scale(dpr, dpr);
+
+        centerX = width / 2;
+        centerY = height / 2;
+      };
+
+      /**
+       * Populates the stars array with random 3D positions and velocities.
+       */
+      const createStars = () => {
+        stars = [];
+        for (let i = 0; i < STAR_COUNT; i++) {
+          stars.push({
+            x: (Math.random() - 0.5) * STAR_FIELD_RADIUS * 2,
+            y: (Math.random() - 0.5) * STAR_FIELD_RADIUS * 2,
+            z: (Math.random() - 0.5) * Z_DEPTH * 2,
+            vx: (Math.random() - 0.5) * 0.05, // Slow drift
+            vy: (Math.random() - 0.5) * 0.05,
+            vz: (Math.random() - 0.5) * 0.05,
+            xPrev: 0,
+            yPrev: 0,
+            size: Math.random() * 2 + 0.5,
+            color: STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)],
+          });
+        }
+      };
+      
+      /**
+       * Updates the positions and draws all stars.
+       */
+      const updateAndDrawStars = () => {
+        for (const star of stars) {
+          // Apply black hole gravity
+          if (blackHole && blackHole.strength > 0) {
+            const dx = (blackHole.x - centerX) - star.x;
+            const dy = (blackHole.y - centerY) - star.y;
+            const distSq = dx * dx + dy * dy;
+
+            if (distSq > 100) { // Avoid extreme force at the center
+              const dist = Math.sqrt(distSq);
+              const force = blackHole.strength / distSq;
+              const accelerationX = (dx / dist) * force;
+              const accelerationY = (dy / dist) * force;
+              star.vx += accelerationX;
+              star.vy += accelerationY;
+            }
+          }
+          
+          // Update position based on velocity
+          star.x += star.vx;
+          star.y += star.vy;
+          star.z += star.vz;
+
+          // Dampen velocity over time to prevent runaway speeds
+          star.vx *= 0.995;
+          star.vy *= 0.995;
+
+          // Perspective projection
+          const perspective = Z_DEPTH / (Z_DEPTH - star.z);
+          const screenX = centerX + star.x * perspective;
+          const screenY = centerY + star.y * perspective;
+          
+          if (perspective > 0 && screenX > 0 && screenX < width && screenY > 0 && screenY < height) {
+            const screenRadius = star.size * perspective;
+            // Draw star trail
+            if (star.xPrev > 0) {
+              ctx.strokeStyle = star.color;
+              ctx.lineWidth = screenRadius;
+              ctx.beginPath();
+              ctx.moveTo(star.xPrev, star.yPrev);
+              ctx.lineTo(screenX, screenY);
+              ctx.stroke();
+            }
+            star.xPrev = screenX;
+            star.yPrev = screenY;
+          } else {
+             // Reset star if it goes out of view
+             star.x = (Math.random() - 0.5) * STAR_FIELD_RADIUS * 2;
+             star.y = (Math.random() - 0.5) * STAR_FIELD_RADIUS * 2;
+             star.z = (Math.random() - 0.5) * Z_DEPTH * 2;
+             star.vx = (Math.random() - 0.5) * 0.05;
+             star.vy = (Math.random() - 0.5) * 0.05;
+             star.xPrev = 0;
+             star.yPrev = 0;
+          }
+        }
+      };
+
+      /**
+       * Updates and draws the user-controlled black hole.
+       */
+      const updateAndDrawBlackHole = () => {
+        if (!blackHole) return;
+
+        // Ramp up or down strength based on user interaction
+        if (isHolding) {
+          blackHole.x = mouse.x;
+          blackHole.y = mouse.y;
+          blackHole.strength = Math.min(MAX_BH_STRENGTH, blackHole.strength + 50);
+        } else {
+          blackHole.strength *= 0.95; // Decay
+        }
+        
+        if (blackHole.strength < 1) {
+          blackHole = null;
+          return;
+        }
+
+        const strengthRatio = blackHole.strength / MAX_BH_STRENGTH;
+        const distortionRadius = 150 * strengthRatio;
+        const horizonRadius = 10 * strengthRatio;
+        
+        // Draw space distortion effect
+        ctx.save();
+        const gradient = ctx.createRadialGradient(blackHole.x, blackHole.y, horizonRadius, blackHole.x, blackHole.y, distortionRadius);
+        gradient.addColorStop(0, 'rgba(0, 0, 0, 0.9)');
+        gradient.addColorStop(0.8, 'rgba(50, 20, 100, 0.2)');
+        gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(blackHole.x, blackHole.y, distortionRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draw glowing event horizon
+        ctx.strokeStyle = `rgba(173, 216, 230, ${0.8 * strengthRatio})`; // Light blue glow
+        ctx.lineWidth = 2;
+        ctx.shadowColor = 'white';
+        ctx.shadowBlur = 15;
+        ctx.beginPath();
+        ctx.arc(blackHole.x, blackHole.y, horizonRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      /**
+       * The main animation loop.
+       */
+      const animate = () => {
+        // Fading effect for trails
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+        ctx.fillRect(0, 0, width, height);
+
+        updateAndDrawStars();
+        updateAndDrawBlackHole();
+        
+        animationFrameId = requestAnimationFrame(animate);
+      };
+
+      // --- Event Handlers ---
+      const onResize = () => {
+        setupCanvas();
+        createStars();
+      };
+      
+      const onPointerDown = (e) => {
+        isHolding = true;
+        mouse.x = e.clientX;
+        mouse.y = e.clientY;
+        if (!blackHole) {
+          blackHole = { x: mouse.x, y: mouse.y, strength: 0 };
+        }
+      };
+
+      const onPointerUp = () => {
+        isHolding = false;
+      };
+
+      const onPointerMove = (e) => {
+        if (isHolding) {
+          mouse.x = e.clientX;
+          mouse.y = e.clientY;
+        }
+      };
+
+      const onTouchStart = (e) => {
+          e.preventDefault();
+          const touch = e.touches[0];
+          isHolding = true;
+          mouse.x = touch.clientX;
+          mouse.y = touch.clientY;
+          if(!blackHole){
+              blackHole = {x: mouse.x, y: mouse.y, strength: 0};
+          }
+      };
+
+      const onTouchEnd = (e) => {
+          e.preventDefault();
+          isHolding = false;
+      };
+
+      const onTouchMove = (e) => {
+          e.preventDefault();
+          if(isHolding){
+              const touch = e.touches[0];
+              mouse.x = touch.clientX;
+              mouse.y = touch.clientY;
+          }
+      };
+
+
+      // --- Initialization ---
+      const init = () => {
+        setupCanvas();
+        createStars();
+        animate();
+
+        window.addEventListener('resize', onResize);
+        
+        // Desktop events
+        canvas.addEventListener('mousedown', onPointerDown);
+        canvas.addEventListener('mouseup', onPointerUp);
+        canvas.addEventListener('mouseleave', onPointerUp); // End hold if mouse leaves canvas
+        canvas.addEventListener('mousemove', onPointerMove);
+        
+        // Mobile events
+        canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+        canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+        canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+        canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+      };
+
+      init();
+    });
+  </script>
+</body>
+</html>
